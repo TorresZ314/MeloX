@@ -17,6 +17,8 @@
 "ui.navigation.downloads" = "下载";
 "ui.navigation.explore" = "发现";
 "ui.navigation.home" = "首页";
+"ui.home.open_netease_app" = "打开网易云音乐";
+"ui.home.netease_preview_only" = "当前歌曲在网易云仅可试听";
 "ui.navigation.library" = "音乐库";
 "ui.navigation.library.liked_playlists" = "收藏歌单";
 "ui.navigation.library.liked_albums" = "收藏专辑";
@@ -1370,6 +1372,17 @@
 "ui.player.requested_quality" = "首选 %@";
 "ui.player.actual_quality" = "实际音质：%@";
 "ui.player.unknown_quality" = "实际音质未知";
+"ui.player.quality_unknown_short" = "音质未知";
+"ui.player.source_and_quality" = "播放音源与音质";
+"ui.player.actual_source" = "当前音源：%@";
+"ui.player.source.netease" = "网易云";
+"ui.player.source.qq_music" = "QQ 音乐";
+"ui.player.source.local" = "本地";
+"ui.player.source.other" = "其他音源";
+"ui.player.source.unknown" = "音源未知";
+"ui.player.source_quality_summary" = "%1$@ · %2$@";
+"ui.player.preview_source" = "%@试听";
+"ui.player.netease_preview" = "当前播放的是网易云提供的试听片段。";
 "ui.player.quality_hint" = "选择当前网络的首选播放音质";
 "ui.player.volume" = "播放器音量";
 "ui.player.system_volume" = "系统音量";

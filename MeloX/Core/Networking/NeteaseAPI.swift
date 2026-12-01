@@ -448,7 +448,9 @@ final class NeteaseAPI {
             url: url,
             bitrate: source.bitrate,
             format: source.format,
-            quality: source.level.flatMap(MusicQuality.init(apiLevel:))
+            quality: source.level.flatMap(MusicQuality.init(apiLevel:)),
+            isPreview: source.freeTrialInfo != nil,
+            reportedLevel: source.level
         )
     }
 
@@ -478,11 +480,14 @@ final class NeteaseAPI {
             // The dedicated download route can require account privileges.
             // The reference player caches the original player URL as its
             // compatibility path, so preserve that behavior here as well.
-            return try await playbackSource(
+            let source = try await playbackSource(
                 id: song.id,
                 quality: quality,
-                availability: song.audioAvailability
+                availability: song.audioAvailability,
+                allowsAnonymousFallback: false
             )
+            guard !source.isPreview else { throw APIError.noPlayableSource }
+            return source
         }
     }
 
@@ -970,6 +975,8 @@ final class NeteaseAPI {
         if components.scheme?.lowercased() == "http" {
             components.scheme = "https"
         }
+        guard components.scheme?.lowercased() == "https",
+              components.host?.isEmpty == false else { return nil }
         return components.url
     }
 

@@ -20,6 +20,8 @@ struct MeloXApp: App {
     @State private var screenAwakeCoordinator: ScreenAwakeCoordinator
     @State private var releaseNotes: AppReleaseNotesStore
     @State private var isLowPowerModeEnabled = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @State private var lastPlaybackScenePhase: ScenePhase?
+    @State private var foregroundPlaybackRefresh: Task<Void, Never>?
 
     init() {
         let settings = AppSettings()
@@ -126,6 +128,36 @@ struct MeloXApp: App {
                     }
                 }
         }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            updatePlaybackScenePhase(phase)
+        }
+    }
+
+    private func updatePlaybackScenePhase(_ phase: ScenePhase) {
+        let shouldRefresh = didReturnFromBackground(entering: phase)
+        guard phase == .background || shouldRefresh else { return }
+        foregroundPlaybackRefresh?.cancel()
+        foregroundPlaybackRefresh = nil
+        if shouldRefresh {
+            foregroundPlaybackRefresh = Task {
+                guard !Task.isCancelled else { return }
+                await player.refreshNeteaseOnReturn()
+            }
+        }
+    }
+
+    private func didReturnFromBackground(entering phase: ScenePhase) -> Bool {
+        switch phase {
+        case .active:
+            let wasBackgrounded = lastPlaybackScenePhase == .background
+            lastPlaybackScenePhase = .active
+            return wasBackgrounded
+        case .background where lastPlaybackScenePhase == .active:
+            lastPlaybackScenePhase = .background
+        default:
+            break
+        }
+        return false
     }
 
     private var effectiveLyricsRefreshRate: LyricsRefreshRate {

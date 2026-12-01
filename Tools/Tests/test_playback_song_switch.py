@@ -35,7 +35,10 @@ struct LocalMusicLibrary {
     static let identifiers = Int.min / 2 ..< Int.min / 4
     func source(for id: Int) async throws -> PlaybackSource { fatalError("Unexpected local source") }
 }
-struct PlaybackSource { let quality = 1 }
+struct PlaybackSource {
+    let quality = 1
+    let url = URL(string: "https://fixture.invalid/audio")!
+}
 struct PlaybackIssue { init(song: Song, error: Error) {} }
 struct Queue { let currentSong: Song? = Song() }
 struct Downloads {
@@ -115,6 +118,12 @@ struct Downloads {
         await loadCurrentSong(autoplay: autoplay, startAt: startAt)
     }
 #if IOS_LISTEN_TOGETHER
+    func checkPreparedSource() async {
+        api.beforeResolution = { fatalError("A prepared source must not resolve a second time") }
+        await loadCurrentSong(autoplay: false, startAt: 44.5, preparedSource: PlaybackSource())
+        precondition(engine.loadedPosition == 44.5 && engine.loadedAutoplay == false)
+    }
+
     func runTransportCheck() async -> Bool {
         var trackReports = 0
         var queueReports = 0
@@ -167,6 +176,7 @@ struct Downloads {
 #if IOS_LISTEN_TOGETHER
         let reportsCorrectly = await Store().runTransportCheck()
         if !reportsCorrectly { failures += 1 }
+        await Store().checkPreparedSource()
 #endif
         if failures > 0 { exit(1) }
         print("PASS: 16 song replacement / resume / pending seek scenarios")

@@ -1,12 +1,20 @@
 import Foundation
 
 struct PlaybackSource: Equatable, Sendable {
+    enum Platform: Equatable, Sendable { case netease, qqMusic, local, other }
+
+    let platform: Platform
+    var hasNeteasePreview: Bool
+    let isPreview: Bool
     let url: URL
     let headers: [String: String]
     let bitrate: Int?
     let format: String?
     let folderAccess: LocalMusicFolderAccess?
     let quality: MusicQuality?
+    let reportedLevel: String?
+
+    var qualityTitle: String? { quality?.title ?? reportedLevel }
 
     nonisolated init(
         url: URL,
@@ -14,14 +22,21 @@ struct PlaybackSource: Equatable, Sendable {
         format: String?,
         quality: MusicQuality? = nil,
         headers: [String: String] = [:],
-        folderAccess: LocalMusicFolderAccess? = nil
+        folderAccess: LocalMusicFolderAccess? = nil,
+        platform: Platform? = nil,
+        isPreview: Bool = false,
+        reportedLevel: String? = nil
     ) {
+        self.platform = platform ?? (url.isFileURL ? .local : .netease)
+        self.hasNeteasePreview = self.platform == .netease && isPreview
+        self.isPreview = isPreview
         self.folderAccess = folderAccess
         self.headers = headers
         self.url = url
         self.bitrate = bitrate
         self.format = format
         self.quality = quality
+        self.reportedLevel = reportedLevel?.isEmpty == false ? reportedLevel : nil
     }
 
     var preferredForwardBufferDuration: TimeInterval {

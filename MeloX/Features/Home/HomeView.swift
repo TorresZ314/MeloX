@@ -2,7 +2,9 @@ import SwiftUI
 
 struct HomeView: View {
     @Environment(AppSettings.self) private var settings
+    @Environment(PlayerStore.self) private var player
     @Environment(\.musicUsesSidebar) private var usesSidebar
+    @Environment(\.openURL) private var openURL
 
     @State private var section = AppTab.recommended
 
@@ -27,6 +29,20 @@ struct HomeView: View {
         }
         .navigationTitle("ui.navigation.home")
         .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                let hasPreview = player.currentNeteasePreviewAvailable
+                Button {
+                    if let url = URL(string: "orpheus://") { openURL(url) }
+                } label: {
+                    MusicToolbarSymbol(systemName: hasPreview ? "music.note.house.fill" : "music.note.house")
+                        .foregroundStyle(hasPreview ? Color.red : Color.secondary)
+                }
+                .accessibilityLabel("ui.home.open_netease_app")
+                .accessibilityValue(hasPreview ? Text("ui.home.netease_preview_only") : Text(verbatim: ""))
+                .accessibilityIdentifier("home-open-netease")
+            }
+        }
         .onChange(of: availableSections) { _, sections in
             guard !sections.contains(section) else { return }
             section = sections.first ?? .recommended

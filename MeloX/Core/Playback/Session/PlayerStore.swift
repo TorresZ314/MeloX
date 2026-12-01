@@ -234,8 +234,8 @@ final class PlayerStore {
     /// Engine failures retried for this song before the unavailable alert.
     private var playbackRecoveryAttempts = 0
 
-    @ObservationIgnored
-    private var currentPlaybackSource: PlaybackSource?
+    private(set) var currentPlaybackSource: PlaybackSource?
+    var currentNeteasePreviewAvailable: Bool { currentPlaybackSource?.hasNeteasePreview == true }
 
     @ObservationIgnored
     private var isLoadingAutoplayRecommendations = false
@@ -636,6 +636,29 @@ final class PlayerStore {
         )
     }
 
+    func refreshNeteaseOnReturn() async {
+        guard !Task.isCancelled, let song = currentSong, supportsStreamingQualitySelection, !song.isPodcastProgram else { return }
+        if isResolvingSource {
+            await loadCurrentSong(autoplay: currentLoadShouldAutoplay, startAt: estimatedProgress())
+            return
+        }
+        let generation = loadGeneration
+        guard let source = try? await playbackSourceRetryingTransientFailure(
+            for: song, cachedDetailedSong: detailedPlaybackSongs[song.id], generation: generation
+        ), !Task.isCancelled, generation == loadGeneration, currentSong?.id == song.id else { return }
+
+        if let current = currentPlaybackSource, engine.hasCurrentItem, playbackIssue == nil,
+           current.platform == source.platform, current.qualityTitle == source.qualityTitle,
+           current.isPreview == source.isPreview {
+            currentPlaybackSource?.hasNeteasePreview = source.hasNeteasePreview
+            return
+        }
+        let resume = isPlaying || ((isLoading || playbackIssue != nil) && currentLoadShouldAutoplay)
+        await loadCurrentSong(
+            autoplay: resume, startAt: engine.currentPlaybackTime ?? estimatedProgress(), preparedSource: source
+        )
+    }
+
     func dismissPlaybackIssue() {
         playbackIssue = nil
     }
@@ -893,7 +916,8 @@ final class PlayerStore {
     func analyzeCurrentSongBeats() async -> PlaybackBeatTimeline? {
         guard let song = currentSong,
               !song.isPodcastProgram,
-              let source = currentPlaybackSource else {
+              let source = currentPlaybackSource,
+              source.platform != .qqMusic, !source.isPreview else {
             currentBeatTimeline = nil
             beatAnalysisStatus = .idle
             return nil
@@ -977,7 +1001,8 @@ final class PlayerStore {
             settings
                 .playerBackgroundBeatEffectsEnabled,
             currentSong?.isPodcastProgram == false,
-            currentPlaybackSource != nil,
+            let source = currentPlaybackSource,
+            source.platform != .qqMusic, !source.isPreview,
             currentBeatTimeline == nil else {
             return
         }
@@ -1121,7 +1146,8 @@ final class PlayerStore {
         startAt: TimeInterval = 0,
         reportsToRoom: Bool = false,
         queueChanged: Bool = false,
-        requestedQuality: MusicQuality? = nil
+        requestedQuality: MusicQuality? = nil,
+        preparedSource: PlaybackSource? = nil
     ) async {
         guard let song = playbackQueue.currentSong else { return }
         let formerSongID = currentSong?.id
@@ -1181,7 +1207,10 @@ final class PlayerStore {
 
         do {
             let source: PlaybackSource
-            if let ref = song.musicSource {
+            if let preparedSource {
+                source = preparedSource
+                isUsingDownloadedSource = source.url.isFileURL
+            } else if let ref = song.musicSource {
                 source = try await MusicSourceLibrary.shared.resolve(ref)
             } else if LocalMusicLibrary.identifiers.contains(song.id) {
                 source = try await LocalMusicLibrary.shared.source(for: song.id)
@@ -1217,70 +1246,24 @@ final class PlayerStore {
         }
     }
 
-    /// `/api/song/enhance/player/url/v1` sometimes returns HTTP 200 with a null
-    /// URL on the first try. The app treats that as a copyright/region error.
-    /// Retry only this song, before showing the alert or starting audio.
     private func playbackSourceRetryingTransientFailure(
         for song: Song,
         cachedDetailedSong: Song?,
         generation: Int,
         requestedQuality: MusicQuality? = nil
     ) async throws -> PlaybackSource {
-        let attempts = 3
-        var lastError: Error?
-        for attempt in 0..<attempts {
-            try Task.checkCancellation()
-            if attempt > 0 {
-                try await Task.sleep(for: .milliseconds(400 * attempt))
-            }
-            guard generation == loadGeneration, currentSong?.id == song.id else {
+        let source = try await api.playableSource(
+            for: cachedDetailedSong ?? song,
+            quality: requestedQuality ?? api.playbackQuality,
+            availability: cachedDetailedSong?.audioAvailability ?? .unknown,
+            downloads: downloads
+        ) {
+            guard generation == self.loadGeneration, self.currentSong?.id == song.id else {
                 throw CancellationError()
             }
-            let download = downloads.localPlaybackSource(songID: song.id)
-            if let download, requestedQuality == nil || download.quality == requestedQuality {
-                isUsingDownloadedSource = true
-                return download
-            }
-            do {
-                isUsingDownloadedSource = false
-                return try await api.playbackSource(
-                    id: song.id,
-                    quality: requestedQuality ?? api.playbackQuality,
-                    availability: cachedDetailedSong?.audioAvailability ?? .unknown,
-                    allowsAnonymousFallback: download == nil
-                )
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                try Task.checkCancellation()
-                guard generation == loadGeneration, currentSong?.id == song.id else {
-                    throw CancellationError()
-                }
-                if let download = downloads.localPlaybackSource(songID: song.id) {
-                    isUsingDownloadedSource = true
-                    return download
-                }
-                lastError = error
-                guard Self.isRetryablePlaybackSourceError(error) else {
-                    throw error
-                }
-            }
         }
-        throw lastError ?? APIError.noPlayableSource
-    }
-
-    private static func isRetryablePlaybackSourceError(_ error: Error) -> Bool {
-        if let apiError = error as? APIError {
-            switch apiError {
-            case .noPlayableSource, .emptyResponse, .invalidResponse:
-                return true
-            case .server(let statusCode, _) where statusCode >= 500:
-                return true
-            case .server, .requestEncoding, .notLoggedIn:
-                return false
-            }
-        }
-        return error is URLError
+        isUsingDownloadedSource = source.url.isFileURL
+        return source
     }
 
     private func handlePlaybackEnded() async {

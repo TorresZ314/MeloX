@@ -25,14 +25,9 @@ struct NowPlayingProgressControl: View {
                 )
             )
 
-            HStack {
+            HStack(spacing: 6) {
                 Text(formatTime(scrub.position(for: player)))
-
-                Spacer()
-
-                Text("−\(formatTime(max(player.duration - scrub.position(for: player), 0)))")
-            }
-            .overlay {
+                    .fixedSize()
                 Group {
                     if player.isAutoMixTransitioning {
                         NowPlayingAutoMixStatus()
@@ -40,10 +35,13 @@ struct NowPlayingProgressControl: View {
                         NowPlayingQualityMenu()
                     }
                 }
+                .frame(maxWidth: .infinity)
                 .animation(
                     .smooth(duration: 0.25),
                     value: player.isAutoMixTransitioning
                 )
+                Text("−\(formatTime(max(player.duration - scrub.position(for: player), 0)))")
+                    .fixedSize()
             }
             .font(.caption2.monospacedDigit())
             .foregroundStyle(.white.opacity(0.5))
@@ -135,6 +133,11 @@ private struct NowPlayingQualityMenu: View {
 
     var body: some View {
         Menu {
+            Text(L10n.format("ui.player.actual_source", sourceTitle))
+            if player.currentPlaybackSource?.platform == .netease,
+               player.currentPlaybackSource?.isPreview == true {
+                Text("ui.player.netease_preview")
+            }
             Text(actualQualityDescription)
             if player.supportsStreamingQualitySelection {
                 let qualities = player.availablePlaybackQualities
@@ -163,7 +166,7 @@ private struct NowPlayingQualityMenu: View {
             HStack(spacing: 5) {
                 Image(systemName: "waveform")
                     .font(.system(size: 9, weight: .semibold))
-                Text(displayedQualityTitle)
+                Text(badgeTitle)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
@@ -176,12 +179,8 @@ private struct NowPlayingQualityMenu: View {
             .contentShape(.rect)
         }
         .tint(.white)
-        .accessibilityLabel("ui.player.playback_quality")
-        .accessibilityValue(
-            player.supportsStreamingQualitySelection
-                ? L10n.format("ui.accessibility.badge_and_title", requestedQualityTitle, actualQualityDescription)
-                : actualQualityDescription
-        )
+        .accessibilityLabel("ui.player.source_and_quality")
+        .accessibilityValue(L10n.format("ui.accessibility.badge_and_title", sourceStatus, actualQualityDescription))
         .accessibilityHint(
             player.supportsStreamingQualitySelection ? L10n.string("ui.player.quality_hint") : ""
         )
@@ -192,18 +191,37 @@ private struct NowPlayingQualityMenu: View {
     }
 
     private var actualQualityDescription: String {
-        guard let quality = player.effectivePlaybackQuality else {
+        guard let title = player.currentPlaybackSource?.qualityTitle else {
             return L10n.string("ui.player.unknown_quality")
         }
-        return L10n.format("ui.player.actual_quality", quality.title)
+        return L10n.format("ui.player.actual_quality", title)
     }
 
-    private var displayedQualityTitle: String {
-        if player.supportsStreamingQualitySelection,
-           player.effectivePlaybackQuality != api.playbackQuality {
-            return requestedQualityTitle
+    private var sourceTitle: String {
+        switch player.currentPlaybackSource?.platform {
+        case .netease: return L10n.string("ui.player.source.netease")
+        case .qqMusic: return L10n.string("ui.player.source.qq_music")
+        case .local: return L10n.string("ui.player.source.local")
+        case .other:
+            if let packageID = player.currentSong?.musicSource?.packageID,
+               let package = MusicSourceLibrary.shared.packages.first(where: { $0.id == packageID }) {
+                return package.manifest.name
+            }
+            return L10n.string("ui.player.source.other")
+        case nil: return L10n.string("ui.player.source.unknown")
         }
-        return player.effectivePlaybackQuality?.title ?? actualQualityDescription
+    }
+
+    private var sourceStatus: String {
+        player.currentPlaybackSource?.isPreview == true
+            ? L10n.format("ui.player.preview_source", sourceTitle)
+            : sourceTitle
+    }
+
+    private var badgeTitle: String {
+        let qualityTitle = player.currentPlaybackSource?.qualityTitle
+            ?? L10n.string("ui.player.quality_unknown_short")
+        return L10n.format("ui.player.source_quality_summary", sourceStatus, qualityTitle)
     }
 }
 

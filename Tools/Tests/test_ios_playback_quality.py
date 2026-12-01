@@ -14,48 +14,101 @@ else:
 FIXTURE = r"""
 import Foundation
 
-enum L10n { static func string(_ key: String) -> String { key } }
-enum APIError: Error {
-    case noPlayableSource, emptyResponse, invalidResponse, requestEncoding, notLoggedIn
-    case server(Int, String)
+enum L10n {
+    static func string(_ key: String) -> String { key }
+    static func format(_ key: String, _ args: CVarArg...) -> String { key }
 }
+// API_ERROR
 enum LocalMusicLibrary { static let identifiers = -100..<0 }
+enum ScenePhase { case active, inactive, background }
+@MainActor final class PlaybackLifecycle {
+    final class Player {
+        var refreshes = 0
+        func refreshNeteaseOnReturn() async { refreshes += 1 }
+    }
+    let player = Player()
+    var foregroundPlaybackRefresh: Task<Void, Never>?
+    var lastPlaybackScenePhase: ScenePhase?
+    // SCENE_UPDATE
+    // SCENE_TRANSITION
+    func check(_ phases: [ScenePhase], refreshAt expected: [Int]) {
+        let refreshed = phases.indices.filter { didReturnFromBackground(entering: phases[$0]) }
+        precondition(refreshed == expected, "Unexpected refresh indices: \(refreshed)")
+    }
+    func checkRapidReturns() async {
+        updatePlaybackScenePhase(.active)
+        updatePlaybackScenePhase(.inactive)
+        updatePlaybackScenePhase(.active)
+        precondition(foregroundPlaybackRefresh == nil)
+        updatePlaybackScenePhase(.background)
+        updatePlaybackScenePhase(.active)
+        guard let first = foregroundPlaybackRefresh else { fatalError("Missing first refresh") }
+        updatePlaybackScenePhase(.inactive)
+        precondition(!first.isCancelled)
+        updatePlaybackScenePhase(.background)
+        precondition(first.isCancelled && foregroundPlaybackRefresh == nil)
+        updatePlaybackScenePhase(.active)
+        guard let second = foregroundPlaybackRefresh else { fatalError("Missing second refresh") }
+        await first.value
+        await second.value
+        precondition(!second.isCancelled && player.refreshes == 1)
+    }
+}
 struct Song {
     var id = 7
     var audioAvailability = SongAudioAvailability.unknown
     var musicSource: String?
+    var isPodcastProgram = false
 }
-struct PlaybackSource: Equatable { let quality: MusicQuality? }
-struct Downloads {
+struct LocalMusicFolderAccess: Equatable, Sendable {}
+final class DownloadStore {
     var source: PlaybackSource?
-    func localPlaybackSource(songID: Int) -> PlaybackSource? { source }
+    private(set) var calls: [Int] = []
+    func localPlaybackSource(songID: Int) -> PlaybackSource? {
+        calls.append(songID)
+        return source
+    }
+}
+@MainActor final class MusicSourceLibrary {
+    static let shared = MusicSourceLibrary()
+    var results: [Result<PlaybackSource?, Error>] = []
+    var calls: [(Int, MusicQuality)] = []
+    var beforeResponse: (() -> Void)?
+    func fullQQPlaybackSource(for song: Song, quality: MusicQuality) async throws -> PlaybackSource? {
+        precondition(!results.isEmpty, "Unexpected request to the independent source")
+        calls.append((song.id, quality))
+        beforeResponse?()
+        return try results.removeFirst().get()
+    }
 }
 final class Settings {
     var quality = MusicQuality.high
     var cellularQuality = MusicQuality.standard
 }
-@MainActor final class API {
+@MainActor final class NeteaseAPI {
     let settings: Settings
     init(_ settings: Settings) { self.settings = settings }
     var isCellularData = false
     var playbackQuality: MusicQuality { isCellularData ? settings.cellularQuality : settings.quality }
     var calls: [(Int, MusicQuality, SongAudioAvailability, Bool)] = []
-    var result: Result<PlaybackSource, Error> = .success(PlaybackSource(quality: .high))
+    var results: [Result<PlaybackSource, Error>] = []
     var beforeResponse: (() -> Void)?
     func playbackSource(id: Int, quality: MusicQuality, availability: SongAudioAvailability,
                         allowsAnonymousFallback: Bool) async throws -> PlaybackSource {
+        precondition(!results.isEmpty, "Unexpected NetEase request")
+        precondition(!allowsAnonymousFallback, "Routing needs a verified response")
         calls.append((id, quality, availability, allowsAnonymousFallback))
         beforeResponse?()
-        return try result.get()
+        return try results.removeFirst().get()
     }
 }
 
 @MainActor final class Store {
     let settings = Settings()
-    lazy var api = API(settings)
+    lazy var api = NeteaseAPI(settings)
     struct Engine { var currentPlaybackTime: TimeInterval? = 29.5 }
     var engine = Engine()
-    var downloads = Downloads()
+    let downloads = DownloadStore()
     var currentSong: Song? = Song()
     var currentSongAudioAvailability = SongAudioAvailability.unknown
     var isResolvingCurrentSongAudioAvailability = false
@@ -97,62 +150,153 @@ final class Settings {
 }
 
 @main enum Regression {
-    @MainActor static func main() async throws {
-        let store = Store()
-        let low = PlaybackSource(quality: .standard)
-        let high = PlaybackSource(quality: .high)
-        let unknown = PlaybackSource(quality: nil)
-        store.downloads.source = low
+    static func source(_ platform: PlaybackSource.Platform, _ quality: MusicQuality?,
+                       preview: Bool = false, reportedLevel: String? = nil) -> PlaybackSource {
+        let url = platform == .local ? URL(fileURLWithPath: "/fixture.mp3")
+                                     : URL(string: "https://fixture.invalid/audio")!
+        return PlaybackSource(url: url, bitrate: nil, format: nil, quality: quality,
+                              platform: platform, isPreview: preview, reportedLevel: reportedLevel)
+    }
 
-        let normal = try await store.resolve(nil)
-        let same = try await store.resolve(.standard)
-        precondition(normal == low && same == low && store.isUsingDownloadedSource)
-        precondition(store.api.calls.isEmpty)
-        let cancelled = Task { @MainActor in try await store.resolve(.standard) }
+    @MainActor static func expectRoute(
+        _ responses: [Result<PlaybackSource, Error>],
+        qq: [Result<PlaybackSource?, Error>] = [],
+        download: PlaybackSource? = nil, song: Song = Song(), to expected: PlaybackSource
+    ) async throws {
+        let store = Store()
+        store.currentSong = song
+        store.downloads.source = download
+        store.api.results = responses
+        let library = MusicSourceLibrary.shared
+        library.calls.removeAll()
+        library.results = qq
+        library.beforeResponse = {
+            precondition(store.api.results.isEmpty, "Alternate source queried before NetEase finished")
+        }
+        defer { library.beforeResponse = nil }
+        let played = try await store.resolve(.lossless)
+        precondition(played == expected && store.isUsingDownloadedSource == expected.url.isFileURL)
+        precondition(store.api.results.isEmpty && library.results.isEmpty, "Wrong order or attempt count")
+        precondition(store.api.calls.allSatisfy { $0.0 == song.id && $0.1 == .lossless })
+        precondition(library.calls.allSatisfy { $0.0 == song.id && $0.1 == .lossless })
+        precondition(store.downloads.calls == (expected.url.isFileURL ? [song.id] : []))
+    }
+
+    @MainActor static func testRoutes() async throws {
+        let full = source(.netease, .high)
+        let preview = source(.netease, .standard, preview: true)
+        let authorizedQQ = source(.qqMusic, .high)
+        var qqAfterPreview = authorizedQQ
+        qqAfterPreview.hasNeteasePreview = true
+        let local = source(.local, .lossless)
+        let noURL = Result<PlaybackSource, Error>.failure(APIError.noPlayableSource)
+        let denied = APIError.server(statusCode: 451, message: "fixture region")
+        try await expectRoute([.success(full)], download: local, to: full)
+        try await expectRoute([.failure(URLError(.timedOut)), .success(full)], to: full)
+        try await expectRoute([.success(preview)], qq: [.success(authorizedQQ)], to: qqAfterPreview)
+        try await expectRoute([.success(preview)], qq: [.success(nil)], to: preview)
+        try await expectRoute([.success(preview)], qq: [.failure(URLError(.timedOut))], to: preview)
+        try await expectRoute([noURL, noURL, noURL], qq: [.success(authorizedQQ)], to: authorizedQQ)
+        try await expectRoute([.failure(denied)], qq: [.success(authorizedQQ)], to: authorizedQQ)
+        let regionMessage = APIError.server(statusCode: 403, message: "Not available in your country")
+        try await expectRoute([.failure(regionMessage)], qq: [.success(authorizedQQ)], to: authorizedQQ)
+        try await expectRoute([.success(preview)], song: Song(isPodcastProgram: true), to: preview)
+        try await expectRoute([.failure(URLError(.notConnectedToInternet))], download: local, to: local)
+
+        let store = Store()
+        let library = MusicSourceLibrary.shared
+        store.api.results = [noURL, noURL, noURL]
+        library.results = [.success(nil)]
+        do {
+            _ = try await store.resolve(.lossless)
+            fatalError("No source must preserve the original NetEase error")
+        } catch APIError.noPlayableSource {}
+        precondition(store.api.results.isEmpty && library.results.isEmpty)
+
+        store.api.results = [.failure(denied)]
+        library.results = [.failure(URLError(.timedOut))]
+        do {
+            _ = try await store.resolve(.lossless)
+            fatalError("An unavailable alternate must preserve the original region error")
+        } catch APIError.server(let code, let message) {
+            precondition(code == 451 && message == "fixture region")
+        }
+        precondition(store.api.results.isEmpty && library.results.isEmpty)
+
+        store.api.results = [.failure(APIError.notLoggedIn)]
+        do {
+            _ = try await store.resolve(.lossless)
+            fatalError("Authentication errors must propagate")
+        } catch APIError.notLoggedIn {}
+        store.api.results = [.failure(APIError.server(statusCode: 403, message: "Forbidden"))]
+        do {
+            _ = try await store.resolve(.lossless)
+            fatalError("An unrelated forbidden response must not trigger an alternate request")
+        } catch APIError.server(let code, let message) {
+            precondition(code == 403 && message == "Forbidden")
+        }
+        store.api.results = [.failure(URLError(.notConnectedToInternet))]
+        do {
+            _ = try await store.resolve(.lossless)
+            fatalError("Offline without a local file must report the transport error")
+        } catch let error as URLError {
+            precondition(error.code == .notConnectedToInternet)
+        }
+
+        let cancelled = Task { @MainActor in try await store.resolve(.lossless) }
         cancelled.cancel()
         do {
             _ = try await cancelled.value
-            fatalError("Cancelled selection must not start the matching download")
+            fatalError("Cancelled selection must not request any audio")
         } catch is CancellationError {}
-
-        // Server may return a lower quality or omit its quality metadata.
-        let detailed = try JSONDecoder().decode(SongAudioAvailability.self, from: Data(#"{"h":{"br":320000}}"#.utf8))
-        store.api.result = .success(high)
-        let streamed = try await store.resolve(.lossless, detail: Song(audioAvailability: detailed))
-        precondition(streamed == high && !store.isUsingDownloadedSource)
-        precondition(store.api.calls.count == 1)
-        let request = store.api.calls[0]
-        precondition(request.0 == 7 && request.1 == .lossless && request.2 == detailed && !request.3)
-        // A playlist row can contain just one quality even when other tiers exist.
-        store.currentSong?.audioAvailability = detailed
-        store.api.result = .success(unknown)
-        store.downloads.source = unknown
-        let unreported = try await store.resolve(.lossless)
-        precondition(unreported.quality == nil && !store.isUsingDownloadedSource)
-        precondition(store.api.calls.last?.2 == .unknown)
-
-        store.downloads.source = low
-        store.api.result = .failure(APIError.notLoggedIn)
-        let offline = try await store.resolve(.lossless)
-        precondition(offline == low && store.isUsingDownloadedSource)
-        store.downloads.source = nil
+        store.api.results = [.failure(URLError(.cancelled))]
         do {
             _ = try await store.resolve(.lossless)
-            fatalError("Failed request without a download must propagate")
-        } catch APIError.notLoggedIn {}
-        precondition(store.api.calls.last?.3 == true)
-        store.downloads.source = low
-        store.api.result = .failure(CancellationError())
+            fatalError("A cancelled request must not select another source")
+        } catch is CancellationError {}
+        store.api.results = [.success(preview)]
+        library.results = [.failure(CancellationError())]
         do {
             _ = try await store.resolve(.lossless)
-            fatalError("Cancelled request must not fall back to a download")
+            fatalError("Cancellation during alternate resolution must not start the preview")
         } catch is CancellationError {}
-        store.api.result = .failure(APIError.notLoggedIn)
+        store.api.results = [.success(preview)]
+        library.results = [.success(authorizedQQ)]
+        library.beforeResponse = { store.loadGeneration += 1 }
+        do {
+            _ = try await store.resolve(.lossless)
+            fatalError("Superseded alternate source must not start")
+        } catch is CancellationError {}
+        library.beforeResponse = nil
+        store.api.results = [.success(full)]
         store.api.beforeResponse = { store.loadGeneration += 1 }
         do {
             _ = try await store.resolve(.lossless)
             fatalError("Superseded requests must not resume the previous song")
         } catch is CancellationError {}
+    }
+
+    @MainActor static func main() async throws {
+        PlaybackLifecycle().check([.inactive, .active, .inactive, .active], refreshAt: [])
+        PlaybackLifecycle().check([.background, .inactive, .active], refreshAt: [])
+        PlaybackLifecycle().check([.active, .inactive, .background, .inactive, .active, .active,
+                                   .background, .background, .active], refreshAt: [4, 8])
+        await PlaybackLifecycle().checkRapidReturns()
+        try await testRoutes()
+        let store = Store()
+        let detailed = try JSONDecoder().decode(SongAudioAvailability.self, from: Data(#"{"h":{"br":320000}}"#.utf8))
+        store.api.results = [.success(source(.netease, .high))]
+        let streamed = try await store.resolve(.lossless, detail: Song(audioAvailability: detailed))
+        precondition(streamed.quality == .high && store.api.calls[0].2 == detailed)
+        // A playlist row can contain just one quality even when other tiers exist.
+        store.currentSong?.audioAvailability = detailed
+        store.api.results = [.success(source(.netease, nil))]
+        let unreported = try await store.resolve(.lossless)
+        precondition(unreported.qualityTitle == nil && store.api.calls.last?.2 == .unknown)
+        store.api.results = [.success(source(.netease, nil, reportedLevel: "future-level"))]
+        let newTier = try await store.resolve(.lossless)
+        precondition(newTier.quality == nil && newTier.qualityTitle == "future-level")
+        precondition(source(.netease, .high, reportedLevel: "exhigh").qualityTitle == MusicQuality.high.title)
 
         let controls = Store()
         precondition(controls.availablePlaybackQualities == MusicQuality.allCases)
@@ -179,7 +323,7 @@ final class Settings {
         controls.currentSong = Song(musicSource: "plugin")
         controls.selectPlaybackQuality(.high)
         precondition(controls.seekRevision == revision && controls.availablePlaybackQualities.isEmpty)
-        print("PASS: iOS quality selection, explicit source requests, fallback, cancellation and resume")
+        print("PASS: iOS quality selection, NetEase retry, preview, QQ, offline, cancellation and resume")
     }
 }
 """
@@ -193,20 +337,26 @@ class PlaybackQualityTests(unittest.TestCase):
             "var availablePlaybackQualities:",
             "func selectPlaybackQuality(",
             "private func playbackSourceRetryingTransientFailure(",
-            "private static func isRetryablePlaybackSourceError(",
         )
         swift = FIXTURE.replace("// METHODS", "\n".join(method(source, sig) for sig in signatures))
+        api = (ROOT / "MeloX/Core/Networking/NeteaseAPI.swift").read_text()
+        swift = swift.replace("// API_ERROR", method(api, "enum APIError:"))
+        app = (ROOT / "MeloX/App/MeloXApp.swift").read_text()
+        swift = swift.replace("// SCENE_UPDATE", method(app, "private func updatePlaybackScenePhase("))
+        swift = swift.replace("// SCENE_TRANSITION", method(app, "private func didReturnFromBackground("))
         with tempfile.TemporaryDirectory() as tmp:
             fixture = Path(tmp) / "Fixture.swift"
             fixture.write_text(swift)
             executable = Path(tmp) / "quality_checks"
             subprocess.run(
                 ["swiftc", "-parse-as-library", str(fixture),
+                 str(ROOT / "MeloX/Core/Networking/NeteaseAPI+PlaybackFallback.swift"),
+                 str(ROOT / "MeloX/Core/Playback/Queue/PlaybackSource.swift"),
                  str(ROOT / "MeloX/Core/Settings/Playback/MusicQuality.swift"),
                  str(ROOT / "MeloX/Core/Models/Music/SongAudioAvailability.swift"),
                  "-o", str(executable)], check=True,
             )
-            subprocess.run([str(executable)], check=True, timeout=15)
+            subprocess.run([str(executable)], check=True, timeout=30)
 
 
 if __name__ == "__main__":

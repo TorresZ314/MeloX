@@ -74,6 +74,7 @@ final class AutoMixPlaybackCoordinator {
               !transitionHasBegun,
               let outgoingSong,
               let outgoingSource,
+              !outgoingSource.isPreview,
               let incomingSong else {
             return
         }
@@ -138,6 +139,7 @@ final class AutoMixPlaybackCoordinator {
                     )
                 try Task.checkCancellation()
 
+                guard !incomingSource.source.isPreview else { return }
                 let analysis = await self.analysis(
                     configuration: configuration,
                     outgoingSong: outgoingSong,
@@ -182,13 +184,9 @@ final class AutoMixPlaybackCoordinator {
                             outgoingDuration
                     )
                 self.prepareDeckIfNeeded()
-            } catch is CancellationError {
-                return
             } catch {
-                if generation
-                    == self.preparationGeneration {
-                    self.attempt = nil
-                }
+                // Keep the attempted pair until the queue changes. Normal playback
+                // will resolve it again when the incoming song is selected.
                 return
             }
         }
@@ -281,6 +279,7 @@ final class AutoMixPlaybackCoordinator {
         )
     ) async -> AutoMixPairAnalysis? {
         guard configuration.mode == .smart,
+              outgoingSource.platform != .qqMusic, incomingSource.source.platform != .qqMusic,
               configuration.analyzesStreamingTracks
                 || (
                     outgoingSourceIsDownloaded
@@ -318,15 +317,13 @@ final class AutoMixPlaybackCoordinator {
         if LocalMusicLibrary.identifiers.contains(song.id) {
             return (try await LocalMusicLibrary.shared.source(for: song.id), false)
         }
-        if let source = downloads.localPlaybackSource(
-            songID: song.id
-        ) {
-            return (source, true)
-        }
-        return (
-            try await api.playbackSource(for: song),
-            false
+        let source = try await api.playableSource(
+            for: song,
+            quality: api.playbackQuality,
+            availability: .unknown,
+            downloads: downloads
         )
+        return (source, source.url.isFileURL)
     }
 
     private func bindEngine() {

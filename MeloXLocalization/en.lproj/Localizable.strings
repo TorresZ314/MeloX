@@ -17,6 +17,8 @@
 "ui.navigation.downloads" = "Downloads";
 "ui.navigation.explore" = "Explore";
 "ui.navigation.home" = "Home";
+"ui.home.open_netease_app" = "Open NetEase Cloud Music";
+"ui.home.netease_preview_only" = "Only a preview is available on NetEase";
 "ui.navigation.library" = "Library";
 "ui.navigation.library.liked_playlists" = "Favorite Playlists";
 "ui.navigation.library.liked_albums" = "Favorite Albums";
@@ -1370,6 +1372,17 @@
 "ui.player.requested_quality" = "Requested %@";
 "ui.player.actual_quality" = "Actual quality: %@";
 "ui.player.unknown_quality" = "Actual quality unknown";
+"ui.player.quality_unknown_short" = "Quality unknown";
+"ui.player.source_and_quality" = "Playback source and quality";
+"ui.player.actual_source" = "Source: %@";
+"ui.player.source.netease" = "NetEase";
+"ui.player.source.qq_music" = "QQ Music";
+"ui.player.source.local" = "Local";
+"ui.player.source.other" = "Other source";
+"ui.player.source.unknown" = "Source unknown";
+"ui.player.source_quality_summary" = "%1$@ · %2$@";
+"ui.player.preview_source" = "%@ preview";
+"ui.player.netease_preview" = "Playing the preview provided by NetEase Cloud Music.";
 "ui.player.quality_hint" = "Choose the preferred streaming quality for this network";
 "ui.player.volume" = "Player Volume";
 "ui.player.system_volume" = "System Volume";
