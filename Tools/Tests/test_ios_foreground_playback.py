@@ -95,6 +95,9 @@ final class DownloadStore {}
         precondition(store.loads.isEmpty && store.currentPlaybackSource?.url == qq.url)
         precondition(store.currentPlaybackSource?.hasNeteasePreview == true,
                      "Update the alternate-service preview flag without changing the playing URL")
+        store.api.result = .success(qq)
+        await store.refreshNeteaseOnReturn()
+        precondition(store.currentPlaybackSource?.hasNeteasePreview == false && store.loads.isEmpty)
         store.api.result = .success(playing)
         store.api.beforeResponse = {
             store.engine.currentPlaybackTime = 47.75
@@ -135,6 +138,11 @@ final class DownloadStore {}
         precondition(excluded.loads[0].source == nil && excluded.loads[0].autoplay &&
                      excluded.loads[0].position == excluded.position,
                      "Restart an unresolved song with a fresh generation and the existing intent")
+        await Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            await excluded.refreshNeteaseOnReturn()
+        }.value
+        precondition(excluded.loads.count == 1, "A cancelled foreground entry cannot unload a pending song")
 
         let failed = Store()
         failed.currentPlaybackSource = qq
