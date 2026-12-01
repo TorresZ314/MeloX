@@ -1367,7 +1367,10 @@
 "ui.player.loading_quality" = "Loading Available Quality";
 "ui.player.quality" = "Quality";
 "ui.player.playback_quality" = "Playback Quality";
-"ui.player.quality_hint" = "Tap to adjust quality for the current song";
+"ui.player.requested_quality" = "Requested %@";
+"ui.player.actual_quality" = "Actual quality: %@";
+"ui.player.unknown_quality" = "Actual quality unknown";
+"ui.player.quality_hint" = "Choose the preferred streaming quality for this network";
 "ui.player.volume" = "Player Volume";
 "ui.player.system_volume" = "System Volume";
 "ui.player.queue" = "Playback Queue";

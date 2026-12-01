@@ -26,8 +26,31 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
     private let equalizer: AudioEqualizerProcessor
 
     #if os(iOS)
-    private let spectrum = SharedPlaybackAudioSpectrum()
-    var spectrumSnapshot: PlaybackAudioSpectrumSnapshot { spectrum.snapshot() }
+    private static let spectrumFilterName = "melox.spectrum"
+    private var spectrum: SharedPlaybackAudioSpectrum?
+    var spectrumSnapshot: PlaybackAudioSpectrumSnapshot { spectrum?.snapshot() ?? .zero }
+
+    func setSpectrumSamplingEnabled(_ enabled: Bool) {
+        guard let player, enabled != (spectrum != nil) else { return }
+        if enabled {
+            let sharedSpectrum = SharedPlaybackAudioSpectrum()
+            player.frameFiltering.add(
+                entry: Self.spectrumFilterName,
+                filter: Self.makeSpectrumFilter(writingTo: sharedSpectrum)
+            )
+            spectrum = sharedSpectrum
+        } else {
+            player.frameFiltering.remove(entry: Self.spectrumFilterName)
+            spectrum = nil
+        }
+    }
+
+    nonisolated private static func makeSpectrumFilter(
+        writingTo spectrum: SharedPlaybackAudioSpectrum
+    ) -> FilterCallback {
+        let analyzer = PlaybackAudioSpectrumAnalyzer(sharedSpectrum: spectrum)
+        return { buffer, _ in analyzer.process(buffer: buffer) }
+    }
     #endif
 
     init(equalizerConfiguration: AudioEqualizerConfiguration) {
@@ -86,12 +109,6 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         player.volume = 0
         player.delegate = self
         equalizer.attach(to: player)
-        #if os(iOS)
-        let analyzer = PlaybackAudioSpectrumAnalyzer(sharedSpectrum: spectrum)
-        player.frameFiltering.add(entry: "melox.spectrum") { buffer, _ in
-            analyzer.process(buffer: buffer)
-        }
-        #endif
         return await withCheckedContinuation { continuation in
             loadContinuation = continuation
             player.play(url: source.url, headers: source.headers)
@@ -156,6 +173,9 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         finishedPosition = nil
         currentEntryID = nil
         player?.delegate = nil
+        #if os(iOS)
+        setSpectrumSamplingEnabled(false)
+        #endif
         player?.stop()
         player = nil
         initialSeek = nil

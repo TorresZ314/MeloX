@@ -18,6 +18,11 @@ enum LyricsRefreshRate: Int, CaseIterable, Identifiable {
     var minimumInterval: TimeInterval {
         1.0 / Double(rawValue)
     }
+
+    func backgroundMinimumInterval(maximumFPS: Double) -> TimeInterval {
+        // Background motion can update every other lyric frame.
+        max(minimumInterval * 2, 1.0 / maximumFPS)
+    }
 }
 
 private struct EffectiveLyricsRefreshRateKey: EnvironmentKey {

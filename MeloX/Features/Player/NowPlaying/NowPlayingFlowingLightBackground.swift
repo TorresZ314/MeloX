@@ -6,6 +6,8 @@ struct NowPlayingFlowingLightBackground: View {
     private var accessibilityDimFlashingLights
     @Environment(\.accessibilityReduceMotion)
     private var accessibilityReduceMotion
+    @Environment(\.effectiveLyricsRefreshRate)
+    private var effectiveLyricsRefreshRate
     @Environment(\.isLuminanceReduced)
     private var isLuminanceReduced
     @Environment(\.scenePhase) private var scenePhase
@@ -24,7 +26,8 @@ struct NowPlayingFlowingLightBackground: View {
 
         TimelineView(
             .animation(
-                minimumInterval: 1.0 / 20.0,
+                minimumInterval: effectiveLyricsRefreshRate
+                    .backgroundMinimumInterval(maximumFPS: 20),
                 paused: pausesAnimation
             )
         ) { context in

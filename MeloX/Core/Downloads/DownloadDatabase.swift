@@ -116,6 +116,11 @@ final class DownloadDatabase {
                 table.column("playCount", .integer).notNull().defaults(to: 0)
             }
         }
+        migrator.registerMigration("addReportedDownloadQuality") { database in
+            try database.alter(table: DownloadRecord.databaseTableName) { table in
+                table.add(column: "reportedQuality", .text)
+            }
+        }
         try migrator.migrate(databaseQueue)
     }
 }
@@ -130,6 +135,7 @@ private struct DownloadRecord: Codable, FetchableRecord, PersistableRecord {
     let bitrate: Int?
     let format: String?
     let quality: String
+    let reportedQuality: String?
     let downloadedAt: Date
 
     init(download: DownloadedSong) throws {
@@ -140,6 +146,7 @@ private struct DownloadRecord: Codable, FetchableRecord, PersistableRecord {
         bitrate = download.bitrate
         format = download.format
         quality = download.quality.rawValue
+        reportedQuality = download.reportedQuality?.rawValue
         downloadedAt = download.downloadedAt
     }
 
@@ -154,6 +161,7 @@ private struct DownloadRecord: Codable, FetchableRecord, PersistableRecord {
             bitrate: bitrate,
             format: format,
             quality: quality,
+            reportedQuality: reportedQuality.flatMap(MusicQuality.init(rawValue:)),
             downloadedAt: downloadedAt
         )
     }

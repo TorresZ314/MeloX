@@ -7,6 +7,8 @@ struct NowPlayingAppleMusicBackground: View {
     @Environment(\.accessibilityReduceMotion)
     private var accessibilityReduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.effectiveLyricsRefreshRate)
+    private var effectiveLyricsRefreshRate
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
     @Environment(\.scenePhase) private var scenePhase
 
@@ -18,6 +20,8 @@ struct NowPlayingAppleMusicBackground: View {
 
     @State private var meshIndex = Int.random(in: 0..<5)
     @State private var pinchMix: Float
+    @State private var spectrumConsumerID = UUID()
+    @State private var isVisible = false
 
     init(
         artworkURL: URL?,
@@ -38,10 +42,8 @@ struct NowPlayingAppleMusicBackground: View {
         GeometryReader { proxy in
             TimelineView(
                 .animation(
-                    minimumInterval:
-                        isBehindLyrics
-                        ? 1.0 / 120.0
-                        : 1.0 / 60.0,
+                    minimumInterval: effectiveLyricsRefreshRate
+                        .backgroundMinimumInterval(maximumFPS: 30),
                     paused: pausesAnimation
                 )
             ) { context in
@@ -104,6 +106,19 @@ struct NowPlayingAppleMusicBackground: View {
                 .clipped()
             }
         }
+        .onAppear {
+            isVisible = true
+            player.setAudioSpectrumRequested(usesAudioSpectrum, by: spectrumConsumerID)
+        }
+        .onChange(of: usesAudioSpectrum) {
+            if isVisible {
+                player.setAudioSpectrumRequested(usesAudioSpectrum, by: spectrumConsumerID)
+            }
+        }
+        .onDisappear {
+            isVisible = false
+            player.setAudioSpectrumRequested(false, by: spectrumConsumerID)
+        }
         .onChange(of: isBehindLyrics) { _, newValue in
             withAnimation(
                 accessibilityReduceMotion
@@ -162,15 +177,12 @@ struct NowPlayingAppleMusicBackground: View {
             || !player.isPlaying
     }
 
-    private var effectiveSpectrum:
-        PlaybackAudioSpectrumSnapshot {
-        guard audioResponseEnabled,
-              !accessibilityReduceMotion,
-              !accessibilityDimFlashingLights,
-              !isLuminanceReduced else {
-            return .zero
-        }
-        return player.currentAudioSpectrum
+    private var usesAudioSpectrum: Bool {
+        audioResponseEnabled && !accessibilityDimFlashingLights && !pausesAnimation
+    }
+
+    private var effectiveSpectrum: PlaybackAudioSpectrumSnapshot {
+        usesAudioSpectrum ? player.currentAudioSpectrum : .zero
     }
 
     private func animationTime(

@@ -1367,7 +1367,10 @@
 "ui.player.loading_quality" = "正在获取可用音质";
 "ui.player.quality" = "音质";
 "ui.player.playback_quality" = "播放音质";
-"ui.player.quality_hint" = "轻点调整当前歌曲音质";
+"ui.player.requested_quality" = "首选 %@";
+"ui.player.actual_quality" = "实际音质：%@";
+"ui.player.unknown_quality" = "实际音质未知";
+"ui.player.quality_hint" = "选择当前网络的首选播放音质";
 "ui.player.volume" = "播放器音量";
 "ui.player.system_volume" = "系统音量";
 "ui.player.queue" = "播放队列";

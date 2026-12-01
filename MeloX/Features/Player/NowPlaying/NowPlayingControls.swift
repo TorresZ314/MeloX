@@ -131,18 +131,32 @@ private struct NowPlayingAutoMixStatus: View {
 
 private struct NowPlayingQualityMenu: View {
     @Environment(PlayerStore.self) private var player
-    @Environment(AppSettings.self) private var settings
     @Environment(NeteaseAPI.self) private var api
 
     var body: some View {
         Menu {
-            if player.availablePlaybackQualities.isEmpty {
-                Text("ui.player.loading_quality")
-            } else {
-                Picker("ui.player.quality", selection: qualityBinding) {
-                    ForEach(player.availablePlaybackQualities) { quality in
-                        Text(quality.title).tag(quality)
+            Text(actualQualityDescription)
+            if player.supportsStreamingQualitySelection {
+                let qualities = player.availablePlaybackQualities
+                Text(requestedQualityTitle)
+                if player.isResolvingCurrentSongAudioAvailability {
+                    Text("ui.player.loading_quality")
+                }
+                if !qualities.isEmpty {
+                    Divider()
+                }
+                ForEach(qualities) { quality in
+                    let isSelected = quality == api.playbackQuality
+                    Button {
+                        player.selectPlaybackQuality(quality)
+                    } label: {
+                        if isSelected {
+                            Label(quality.title, systemImage: "checkmark")
+                        } else {
+                            Text(quality.title)
+                        }
                     }
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
         } label: {
@@ -150,6 +164,8 @@ private struct NowPlayingQualityMenu: View {
                 Image(systemName: "waveform")
                     .font(.system(size: 9, weight: .semibold))
                 Text(displayedQualityTitle)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
@@ -161,23 +177,33 @@ private struct NowPlayingQualityMenu: View {
         }
         .tint(.white)
         .accessibilityLabel("ui.player.playback_quality")
-        .accessibilityValue(displayedQualityTitle)
-        .accessibilityHint("ui.player.quality_hint")
+        .accessibilityValue(
+            player.supportsStreamingQualitySelection
+                ? L10n.format("ui.accessibility.badge_and_title", requestedQualityTitle, actualQualityDescription)
+                : actualQualityDescription
+        )
+        .accessibilityHint(
+            player.supportsStreamingQualitySelection ? L10n.string("ui.player.quality_hint") : ""
+        )
+    }
+
+    private var requestedQualityTitle: String {
+        L10n.format("ui.player.requested_quality", api.playbackQuality.title)
+    }
+
+    private var actualQualityDescription: String {
+        guard let quality = player.effectivePlaybackQuality else {
+            return L10n.string("ui.player.unknown_quality")
+        }
+        return L10n.format("ui.player.actual_quality", quality.title)
     }
 
     private var displayedQualityTitle: String {
-        player.effectivePlaybackQuality?.title ?? L10n.string("ui.player.quality")
-    }
-
-    private var qualityBinding: Binding<MusicQuality> {
-        Binding(
-            get: {
-                api.isCellularData
-                    ? settings.cellularQuality
-                    : settings.quality
-            },
-            set: { player.selectPlaybackQuality($0) }
-        )
+        if player.supportsStreamingQualitySelection,
+           player.effectivePlaybackQuality != api.playbackQuality {
+            return requestedQualityTitle
+        }
+        return player.effectivePlaybackQuality?.title ?? actualQualityDescription
     }
 }
 

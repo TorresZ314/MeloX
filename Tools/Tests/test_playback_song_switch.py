@@ -25,6 +25,7 @@ def method(source, signature):
 
 STUBS = r"""
 struct Song { let id = 2; let durationMS = 300_000; let musicSource: String? = nil }
+typealias MusicQuality = Int
 struct MusicSourceLibrary {
     static let shared = Self()
     func resolve(_ ref: String) async throws -> PlaybackSource { fatalError("Unexpected plugin source") }
@@ -99,12 +100,14 @@ struct Downloads {
     func resetBeatAnalysis() {}
     func updateNowPlayingState() {}
     func persistSnapshot() {}
+    func persistProgress() {}
     struct Session {
         func setSong(_ song: Song, duration: Double, queueIndex: Int,
                      queueCount: Int, lyricsDisplaySettings: Int) {}
     }
     func playbackSourceRetryingTransientFailure(
-        for song: Song, cachedDetailedSong: Song?, generation: Int
+        for song: Song, cachedDetailedSong: Song?, generation: Int,
+        requestedQuality: MusicQuality? = nil
     ) async throws -> PlaybackSource {
         try await api.playbackSource(id: song.id)
     }

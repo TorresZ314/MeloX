@@ -96,7 +96,7 @@ struct DownloadsView: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 TrackRowView(song: download.song, showsArtwork: true)
                                 HStack {
-                                    Text(download.quality.title)
+                                    Text(download.reportedQuality?.title ?? L10n.string("ui.player.unknown_quality"))
                                     Spacer()
                                     Text(
                                         download.byteCount.formatted(

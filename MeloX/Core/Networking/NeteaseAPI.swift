@@ -65,7 +65,7 @@ final class NeteaseAPI {
     @ObservationIgnored
     let pageContentCache: PageContentCache
 
-    private var playbackQuality: MusicQuality {
+    var playbackQuality: MusicQuality {
         isCellularData ? settings.cellularQuality : settings.quality
     }
 
@@ -381,10 +381,11 @@ final class NeteaseAPI {
         )
     }
 
-    private func playbackSource(
+    func playbackSource(
         id: Int,
         quality: MusicQuality,
-        availability: SongAudioAvailability
+        availability: SongAudioAvailability,
+        allowsAnonymousFallback: Bool = true
     ) async throws -> PlaybackSource {
         do {
             for candidate in quality.playbackCandidates(
@@ -407,7 +408,8 @@ final class NeteaseAPI {
         } catch {
             // YesPlayMusic 在未登录时使用网易云官方外链。iOS 先尝试上面的
             // HTTPS 化原始音源，仅在失败时保留这个官方兜底，避免静默卡在 00:00。
-            guard settings.cookie.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            guard allowsAnonymousFallback,
+                  settings.cookie.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   let url = URL(string: "https://music.163.com/song/media/outer/url?id=\(id)") else {
                 throw error
             }

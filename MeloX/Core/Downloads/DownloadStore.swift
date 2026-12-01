@@ -131,7 +131,7 @@ final class DownloadStore {
             url: storage.fileURL(fileName: download.fileName),
             bitrate: download.bitrate,
             format: download.format,
-            quality: download.quality
+            quality: download.reportedQuality
         )
     }
 
@@ -388,6 +388,7 @@ final class DownloadStore {
                 bitrate: source.bitrate,
                 format: source.format,
                 quality: source.quality ?? quality,
+                reportedQuality: source.quality,
                 downloadedAt: Date()
             )
             do {

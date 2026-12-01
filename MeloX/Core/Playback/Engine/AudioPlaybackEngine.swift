@@ -67,7 +67,25 @@ final class AudioPlaybackEngine {
     var expectsPlaybackToContinue: Bool { wantsPlayback }
     var hasPreparedAutoMix: Bool { autoMixController.hasPreparedTransition }
     #if os(iOS)
+    private var spectrumConsumers: Set<UUID> = []
     var audioSpectrumSnapshot: PlaybackAudioSpectrumSnapshot { activeDeck.spectrumSnapshot }
+
+    func setSpectrumRequested(_ requested: Bool, by consumer: UUID) {
+        if requested {
+            spectrumConsumers.insert(consumer)
+        } else {
+            spectrumConsumers.remove(consumer)
+        }
+        updateSpectrumSampling()
+    }
+
+    private func updateSpectrumSampling() {
+        for deck in decks {
+            deck.setSpectrumSamplingEnabled(
+                !spectrumConsumers.isEmpty && deck === activeDeck && deck.state == .playing
+            )
+        }
+    }
     #endif
 
     init(equalizerConfiguration: AudioEqualizerConfiguration) {
@@ -187,7 +205,12 @@ final class AudioPlaybackEngine {
                 #if os(macOS)
                 if deck.isReady { AudioSpatializationPolicy.apply(self.spatialAudioMode, to: deck) }
                 #endif
-                if index == self.activeDeckIndex { self.updateStateFromPlayer() }
+                if index == self.activeDeckIndex {
+                    #if os(iOS)
+                    self.updateSpectrumSampling()
+                    #endif
+                    self.updateStateFromPlayer()
+                }
             }
             deck.onSeekCompleted = { [weak self] in
                 guard let self, index == self.activeDeckIndex else { return }
@@ -207,6 +230,9 @@ final class AudioPlaybackEngine {
     }
 
     private func bindAutoMixController() {
+        #if os(iOS)
+        autoMixController.onActiveDeckChanged = { [weak self] in self?.updateSpectrumSampling() }
+        #endif
         autoMixController.onTransitionBegan = { [weak self] identifier, plan in
             self?.onAutoMixTransitionBegan?(identifier, plan)
         }

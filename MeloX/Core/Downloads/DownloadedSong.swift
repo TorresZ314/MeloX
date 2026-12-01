@@ -6,7 +6,9 @@ nonisolated struct DownloadedSong: Codable, Hashable, Identifiable {
     let byteCount: Int64
     let bitrate: Int?
     let format: String?
+    // Older downloads stored the requested tier when the response omitted its level.
     let quality: MusicQuality
+    let reportedQuality: MusicQuality?
     let downloadedAt: Date
 
     var id: Int { song.id }

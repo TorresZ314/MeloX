@@ -68,8 +68,18 @@ final class PlayerStore {
         engine.audioSpectrumSnapshot
     }
 
+    func setAudioSpectrumRequested(_ requested: Bool, by consumer: UUID) {
+        engine.setSpectrumRequested(requested, by: consumer)
+    }
+
+    var supportsStreamingQualitySelection: Bool {
+        guard let currentSong else { return false }
+        return currentSong.musicSource == nil
+            && !LocalMusicLibrary.identifiers.contains(currentSong.id)
+    }
+
     var availablePlaybackQualities: [MusicQuality] {
-        guard currentSong != nil else { return [] }
+        guard supportsStreamingQualitySelection else { return [] }
         guard !isResolvingCurrentSongAudioAvailability else { return [] }
         if currentSongAudioAvailability.isKnown {
             return MusicQuality.allCases.filter { quality in
@@ -78,7 +88,8 @@ final class PlayerStore {
                 ) == true || quality == effectivePlaybackQuality
             }
         }
-        return effectivePlaybackQuality.map { [$0] } ?? []
+        // Missing catalogue metadata does not establish a one-tier limit.
+        return MusicQuality.allCases
     }
 
     private var playbackQueue = PlaybackQueue()
@@ -142,7 +153,7 @@ final class PlayerStore {
     private var currentSongAudioAvailability:
         SongAudioAvailability = .unknown
 
-    private var isResolvingCurrentSongAudioAvailability = false
+    private(set) var isResolvingCurrentSongAudioAvailability = false
 
     @ObservationIgnored
     private var detailedPlaybackSongs: [Song.ID: Song] = [:]
@@ -296,7 +307,6 @@ final class PlayerStore {
         sleepTimer.setExpirationHandler { [weak self] in
             guard let self else { return }
             self.setLocalPlaybackIntent(false)
-            self.persistSnapshot()
         }
     }
 
@@ -611,7 +621,7 @@ final class PlayerStore {
             engine.play()
         } else {
             engine.pause()
-            persistSnapshot()
+            persistProgress()
         }
         updateNowPlayingState()
         onListenTogetherTransport?(shouldPlay ? .play : .pause, currentSong?.id)
@@ -635,9 +645,9 @@ final class PlayerStore {
         let currentQuality = targetsCellularData
             ? settings.cellularQuality
             : settings.quality
-        guard currentQuality != quality else { return }
-        let shouldAutoplay = isPlaying
-            || (isLoading && currentLoadShouldAutoplay)
+        guard currentQuality != quality
+                || (targetsCellularData == api.isCellularData
+                    && effectivePlaybackQuality != quality && !isLoading) else { return }
         let resumePosition = engine.currentPlaybackTime
             ?? estimatedProgress()
         let songID = currentSong?.id
@@ -646,19 +656,23 @@ final class PlayerStore {
         } else {
             settings.quality = quality
         }
-        guard targetsCellularData == api.isCellularData, let songID else { return }
+        guard targetsCellularData == api.isCellularData,
+              supportsStreamingQualitySelection, let songID else { return }
         seekRevision += 1
         let qualityChangeRevision = seekRevision
         Task { @MainActor [weak self] in
             guard let self,
-                  self.currentSong?.id == songID else { return }
+                  self.currentSong?.id == songID,
+                  self.api.isCellularData == targetsCellularData,
+                  self.api.playbackQuality == quality else { return }
             let startPosition =
                 self.seekRevision == qualityChangeRevision
                 ? resumePosition
                 : self.estimatedProgress()
             await self.loadCurrentSong(
-                autoplay: shouldAutoplay,
-                startAt: startPosition
+                autoplay: self.isPlaying || (self.isLoading && self.currentLoadShouldAutoplay),
+                startAt: startPosition,
+                requestedQuality: quality
             )
         }
     }
@@ -770,7 +784,7 @@ final class PlayerStore {
             forceNowPlayingLyrics: true,
             forceLyricsLiveActivity: true
         )
-        persistSnapshot()
+        persistProgress()
     }
 
     func setNowPlayingLyrics(_ lyrics: [LyricLine], for songID: Int?) {
@@ -1106,7 +1120,8 @@ final class PlayerStore {
         autoplay: Bool,
         startAt: TimeInterval = 0,
         reportsToRoom: Bool = false,
-        queueChanged: Bool = false
+        queueChanged: Bool = false,
+        requestedQuality: MusicQuality? = nil
     ) async {
         guard let song = playbackQueue.currentSong else { return }
         let formerSongID = currentSong?.id
@@ -1174,7 +1189,8 @@ final class PlayerStore {
                 source = try await playbackSourceRetryingTransientFailure(
                     for: song,
                     cachedDetailedSong: cachedDetailedSong,
-                    generation: generation
+                    generation: generation,
+                    requestedQuality: requestedQuality
                 )
             }
             guard generation == loadGeneration, currentSong?.id == song.id else { return }
@@ -1197,7 +1213,7 @@ final class PlayerStore {
             isPlaying = false
             playbackIssue = PlaybackIssue(song: song, error: error)
             updateNowPlayingState()
-            persistSnapshot()
+            persistProgress()
         }
     }
 
@@ -1207,30 +1223,43 @@ final class PlayerStore {
     private func playbackSourceRetryingTransientFailure(
         for song: Song,
         cachedDetailedSong: Song?,
-        generation: Int
+        generation: Int,
+        requestedQuality: MusicQuality? = nil
     ) async throws -> PlaybackSource {
         let attempts = 3
         var lastError: Error?
         for attempt in 0..<attempts {
+            try Task.checkCancellation()
             if attempt > 0 {
                 try await Task.sleep(for: .milliseconds(400 * attempt))
             }
             guard generation == loadGeneration, currentSong?.id == song.id else {
                 throw CancellationError()
             }
+            let download = downloads.localPlaybackSource(songID: song.id)
+            if let download, requestedQuality == nil || download.quality == requestedQuality {
+                isUsingDownloadedSource = true
+                return download
+            }
             do {
-                if let downloadedSource = downloads.localPlaybackSource(songID: song.id) {
-                    isUsingDownloadedSource = true
-                    return downloadedSource
-                }
                 isUsingDownloadedSource = false
-                if let cachedDetailedSong {
-                    return try await api.playbackSource(for: cachedDetailedSong)
-                }
-                return try await api.playbackSource(id: song.id)
+                return try await api.playbackSource(
+                    id: song.id,
+                    quality: requestedQuality ?? api.playbackQuality,
+                    availability: cachedDetailedSong?.audioAvailability ?? .unknown,
+                    allowsAnonymousFallback: download == nil
+                )
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                try Task.checkCancellation()
+                guard generation == loadGeneration, currentSong?.id == song.id else {
+                    throw CancellationError()
+                }
+                if let download = downloads.localPlaybackSource(songID: song.id) {
+                    isUsingDownloadedSource = true
+                    return download
+                }
                 lastError = error
                 guard Self.isRetryablePlaybackSourceError(error) else {
                     throw error
@@ -1309,7 +1338,7 @@ final class PlayerStore {
            case .itemFailed = playbackError {
             engine.unload()
         }
-        persistSnapshot()
+        persistProgress()
     }
 
     private func stopAtQueueEnd() {
@@ -1324,7 +1353,7 @@ final class PlayerStore {
         currentLoadShouldAutoplay = false
         onListenTogetherTransport?(.pause, currentSong?.id)
         updateNowPlayingState()
-        persistSnapshot()
+        persistProgress()
     }
 
     private func bindEngine() {
@@ -1438,7 +1467,7 @@ final class PlayerStore {
         let second = Int(measuredProgress)
         if second != lastPersistedSecond {
             lastPersistedSecond = second
-            persistSnapshot()
+            persistProgress()
         }
         prepareAutoMixIfNeeded()
     }
@@ -1793,6 +1822,10 @@ final class PlayerStore {
             sourceID: historySourceID
         )
         downloads.recordPlayback(currentSong)
+    }
+
+    private func persistProgress() {
+        persistence.saveProgress(progress, index: currentIndex, songID: currentSong?.id)
     }
 
     private func persistSnapshot() {
