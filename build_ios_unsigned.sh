@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD="${BUILD_DIR:-$ROOT/build}"
 PROJECT="$ROOT/MeloX.xcodeproj"
 BUILD_VARIANT="${MELOX_BUILD_BUNDLE_VARIANT:-legacy}"
+INCLUDE_WATCH="${MELOX_INCLUDE_WATCH:-0}"
 SCHEME="MeloX"
 APP_NAME="MeloX"
 DERIVED_DATA="$BUILD/DerivedData-iOS"
@@ -13,73 +14,71 @@ IPA_PATH="$BUILD/MeloX-iOS-unsigned.ipa"
 RELEASE_NOTES_PATH="$BUILD/ReleaseNotes.json"
 RELEASE_NOTES_MARKDOWN_PATH="$BUILD/ReleaseNotes.md"
 TEMPORARY_PROJECT=""
-TEMPORARY_WATCH_INFO=""
 
 cleanup_temporary_build_inputs() {
   if [[ -n "$TEMPORARY_PROJECT" && -d "$TEMPORARY_PROJECT" ]]; then
     rm -rf -- "$TEMPORARY_PROJECT"
   fi
-  if [[ -n "$TEMPORARY_WATCH_INFO" && -f "$TEMPORARY_WATCH_INFO" ]]; then
-    rm -f -- "$TEMPORARY_WATCH_INFO"
-  fi
 }
 
-trap cleanup_temporary_build_inputs EXIT INT TERM
+trap cleanup_temporary_build_inputs EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+case "$INCLUDE_WATCH" in
+  0|1) ;;
+  *) echo "MELOX_INCLUDE_WATCH must be 0 or 1" >&2; exit 1 ;;
+esac
+
+case "$BUILD_VARIANT" in
+  legacy) EXPECTED_APP_BUNDLE_ID="moye.MeloX" ;;
+  testflight) EXPECTED_APP_BUNDLE_ID="azki.moye.MeloX" ;;
+  *) echo "MELOX_BUILD_BUNDLE_VARIANT must be legacy or testflight" >&2; exit 1 ;;
+esac
+EXPECTED_WIDGET_BUNDLE_ID="$EXPECTED_APP_BUNDLE_ID.LyricsWidget"
+EXPECTED_WATCH_BUNDLE_ID="$EXPECTED_APP_BUNDLE_ID.watchkitapp"
 
 rm -rf "$DERIVED_DATA" "$STAGING"
 rm -f "$IPA_PATH" "$RELEASE_NOTES_PATH" "$RELEASE_NOTES_MARKDOWN_PATH"
 mkdir -p "$BUILD"
 
-case "$BUILD_VARIANT" in
-  legacy)
-    # GitHub CI、Release 和 Telegram 继续使用原有发布身份。只修改临时
-    # xcodeproj/Info.plist 副本，避免污染当前用于 TestFlight 的项目配置。
-    TEMPORARY_PROJECT="$ROOT/.MeloX-Legacy-Build-$$.xcodeproj"
-    TEMPORARY_WATCH_INFO="$BUILD/MeloXWatch-Legacy-Info-$$.plist"
+if [[ "$BUILD_VARIANT" == "legacy" || "$INCLUDE_WATCH" == 0 ]]; then
+  # Keep SRCROOT and local Swift package paths relative to the checkout.
+  project_copy="$ROOT/.MeloX-iOS-Build-$$.xcodeproj"
+  mkdir "$project_copy"
+  TEMPORARY_PROJECT="$project_copy"
+  ditto --norsrc "$PROJECT" "$TEMPORARY_PROJECT"
+  PROJECT="$TEMPORARY_PROJECT"
+  project_name="$(basename "$PROJECT")"
+  find "$PROJECT" -name '*.xcscheme' -type f -exec \
+    sed -i '' -e "s#container:MeloX.xcodeproj#container:$project_name#g" {} +
+fi
 
-    if [[ -e "$TEMPORARY_PROJECT" || -e "$TEMPORARY_WATCH_INFO" ]]; then
-      echo "Temporary build input already exists; refusing to overwrite / 临时构建输入已存在，拒绝覆盖"
-      exit 1
-    fi
+if [[ "$INCLUDE_WATCH" == 0 ]]; then
+  # Remove the Watch dependency and embed phase from the iOS target before
+  # Xcode plans the build. The Lyrics Widget remains a target dependency.
+  sed -i '' \
+    -e '/^[[:space:]]*B1000000000000000000000E \/\* PBXTargetDependency \*\/,$/d' \
+    -e '/^[[:space:]]*B1000000000000000000000C \/\* Embed Watch Content \*\/,$/d' \
+    "$PROJECT/project.pbxproj"
+fi
 
-    ditto --norsrc "$PROJECT" "$TEMPORARY_PROJECT"
-    ditto --norsrc "$ROOT/MeloXWatch/Info.plist" "$TEMPORARY_WATCH_INFO"
-
-    # Scheme containers must follow the renamed project in the build copy.
-    TEMPORARY_PROJECT_NAME="$(basename "$TEMPORARY_PROJECT")"
-    find "$TEMPORARY_PROJECT" -name '*.xcscheme' -type f -exec \
-      sed -i '' \
-        -e "s#container:MeloX.xcodeproj#container:$TEMPORARY_PROJECT_NAME#g" \
-        {} +
-
+if [[ "$BUILD_VARIANT" == "legacy" ]]; then
+  sed -i '' \
+    -e 's/azki\.moye\.MeloX/moye.MeloX/g' \
+    -e 's/LAW363CUU8/YG7LA7A4T5/g' \
+    "$PROJECT/project.pbxproj"
+  if [[ "$INCLUDE_WATCH" == 1 ]]; then
+    watch_info="$PROJECT/MeloXWatch-Info.plist"
+    ditto --norsrc "$ROOT/MeloXWatch/Info.plist" "$watch_info"
+    /usr/libexec/PlistBuddy -c "Set :WKCompanionAppBundleIdentifier $EXPECTED_APP_BUNDLE_ID" "$watch_info"
     sed -i '' \
-      -e 's/azki\.moye\.MeloX/moye.MeloX/g' \
-      -e 's/LAW363CUU8/YG7LA7A4T5/g' \
-      -e "s#INFOPLIST_FILE = MeloXWatch/Info.plist;#INFOPLIST_FILE = \"$TEMPORARY_WATCH_INFO\";#g" \
-      "$TEMPORARY_PROJECT/project.pbxproj"
-    /usr/libexec/PlistBuddy \
-      -c "Set :WKCompanionAppBundleIdentifier moye.MeloX" \
-      "$TEMPORARY_WATCH_INFO"
+      -e "s#INFOPLIST_FILE = MeloXWatch/Info.plist;#INFOPLIST_FILE = \"$project_name/MeloXWatch-Info.plist\";#g" \
+      "$PROJECT/project.pbxproj"
+  fi
+fi
 
-    PROJECT="$TEMPORARY_PROJECT"
-    EXPECTED_APP_BUNDLE_ID="moye.MeloX"
-    EXPECTED_WIDGET_BUNDLE_ID="moye.MeloX.LyricsWidget"
-    EXPECTED_WATCH_BUNDLE_ID="moye.MeloX.watchkitapp"
-    ;;
-  testflight)
-    # TestFlight 使用项目当前的 App Store Connect 身份。
-    EXPECTED_APP_BUNDLE_ID="azki.moye.MeloX"
-    EXPECTED_WIDGET_BUNDLE_ID="azki.moye.MeloX.LyricsWidget"
-    EXPECTED_WATCH_BUNDLE_ID="azki.moye.MeloX.watchkitapp"
-    ;;
-  *)
-    echo "Unknown MELOX_BUILD_BUNDLE_VARIANT / 未知构建变体：${BUILD_VARIANT}"
-    echo "Available values / 可用值：legacy, testflight"
-    exit 1
-    ;;
-esac
-
-echo "========== Build iOS Release / 构建 iOS Release（${BUILD_VARIANT}）=========="
+echo "========== Build iOS Release / 构建 iOS Release（${BUILD_VARIANT}, Watch=${INCLUDE_WATCH}）=========="
 
 xcodebuild clean build \
   -project "$PROJECT" \
@@ -134,20 +133,23 @@ assert_bundle_identifier() {
 
 assert_bundle_identifier "$APP_PATH" "$EXPECTED_APP_BUNDLE_ID" "MeloX"
 assert_bundle_identifier "$WIDGET_PATH" "$EXPECTED_WIDGET_BUNDLE_ID" "MeloXLyricsWidget"
-assert_bundle_identifier "$WATCH_PATH" "$EXPECTED_WATCH_BUNDLE_ID" "MeloX Watch App"
 
-if [[ "$BUILD_VARIANT" == "legacy" ]]; then
+if [[ "$INCLUDE_WATCH" == 1 ]]; then
+  assert_bundle_identifier "$WATCH_PATH" "$EXPECTED_WATCH_BUNDLE_ID" "MeloX Watch App"
   WATCH_COMPANION_BUNDLE_ID="$(
     /usr/libexec/PlistBuddy \
       -c 'Print :WKCompanionAppBundleIdentifier' \
       "$WATCH_PATH/Info.plist"
   )"
   if [[ "$WATCH_COMPANION_BUNDLE_ID" != "$EXPECTED_APP_BUNDLE_ID" ]]; then
-    echo "Watch Companion Bundle ID does not match legacy requirements / Bundle ID 不符合 legacy 构建要求"
+    echo "Watch Companion Bundle ID does not match the iOS app / Bundle ID 与 iOS 主应用不匹配"
     echo "Expected / 期望：$EXPECTED_APP_BUNDLE_ID"
     echo "Actual / 实际：$WATCH_COMPANION_BUNDLE_ID"
     exit 1
   fi
+elif [[ -e "$APP_PATH/Watch" ]]; then
+  echo "Unexpected Watch content in iOS-only build: $APP_PATH/Watch" >&2
+  exit 1
 fi
 
 ditto --norsrc "$APP_PATH/ReleaseNotes.json" "$RELEASE_NOTES_PATH"

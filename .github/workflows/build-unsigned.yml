@@ -37,6 +37,7 @@ jobs:
 
       - name: Parse platform release notes / 解析平台更新日志
         id: notes
+        if: github.ref_type == 'tag'
         shell: bash
         run: |
           set -euo pipefail
@@ -48,17 +49,16 @@ jobs:
         id: decision
         shell: bash
         env:
-          NOTES_PLATFORMS: ${{ steps.notes.outputs.platforms }}
           HAS_IOS: ${{ steps.notes.outputs.has_ios }}
           HAS_MACOS: ${{ steps.notes.outputs.has_macos }}
         run: |
           set -euo pipefail
 
           SHOULD_BUILD=true
-          PLATFORMS="${NOTES_PLATFORMS}"
+          PLATFORMS='["ios"]'
 
           if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == "refs/heads/main" ]]; then
-            MATCHING_TAGS="$(git tag --points-at "${GITHUB_SHA}" --list 'v*')"
+            MATCHING_TAGS="$(git tag --points-at "${GITHUB_SHA}" --list 'v*' | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/')"
             if [[ -n "${MATCHING_TAGS}" ]]; then
               SHOULD_BUILD=false
               PLATFORMS='[]'
@@ -81,7 +81,7 @@ jobs:
                 exit 1
               fi
               if [[ "${HAS_IOS}" != "true" ]]; then
-                echo "::error::A mobile tag requires non-empty bilingual iOS + Apple Watch release notes / 移动端标签要求双语更新日志非空"
+                echo "::error::A mobile tag requires non-empty bilingual iOS release notes / 移动端标签要求双语更新日志非空"
                 exit 1
               fi
               PLATFORMS='["ios"]'
@@ -192,6 +192,7 @@ jobs:
       - name: Build release artifact / 构建发版产物
         shell: bash
         env:
+          MELOX_INCLUDE_WATCH: "0"
           RELEASE_NOTES_CURRENT_REF: ${{ github.ref_type == 'tag' && github.ref || github.sha }}
           RELEASE_NOTES_PREVIOUS_REF: ${{ steps.release_range.outputs.previous_tag }}
         run: bash "${{ steps.target.outputs.build_script }}"
@@ -213,6 +214,7 @@ jobs:
       - select_run
       - build
     if: >-
+      vars.MELOX_TELEGRAM_ENABLED == 'true' &&
       needs.select_run.outputs.should_build == 'true' &&
       needs.build.result == 'success' &&
       !startsWith(github.ref, 'refs/tags/v') &&
@@ -253,7 +255,7 @@ jobs:
           else
             echo "is_macos=false" >> "${GITHUB_OUTPUT}"
             echo "filename=MeloX-iOS-unsigned.ipa" >> "${GITHUB_OUTPUT}"
-            echo "project=MeloX iOS + Apple Watch" >> "${GITHUB_OUTPUT}"
+            echo "project=MeloX iOS" >> "${GITHUB_OUTPUT}"
             echo "build_job=Build ios artifact / 构建 ios 产物" >> "${GITHUB_OUTPUT}"
           fi
 
@@ -386,7 +388,7 @@ jobs:
             echo "make_latest=false" >> "${GITHUB_OUTPUT}"
           else
             echo "filename=MeloX-iOS-unsigned.ipa" >> "${GITHUB_OUTPUT}"
-            echo "release_name=MeloX iOS + Apple Watch ${GITHUB_REF_NAME}" >> "${GITHUB_OUTPUT}"
+            echo "release_name=MeloX iOS ${GITHUB_REF_NAME}" >> "${GITHUB_OUTPUT}"
             echo "make_latest=true" >> "${GITHUB_OUTPUT}"
           fi
 
@@ -493,7 +495,7 @@ jobs:
             cat > release_body.md <<EOF
           ## English
 
-          This MeloX iOS + Apple Watch release was built automatically by GitHub Actions.
+          This MeloX iOS release was built automatically by GitHub Actions.
 
           ### MeloX Website
 
@@ -501,7 +503,7 @@ jobs:
 
           ### Download
 
-          - \`MeloX-iOS-unsigned.ipa\`: unsigned iOS package containing the Apple Watch app
+          - \`MeloX-iOS-unsigned.ipa\`: unsigned iPhone and iPad app
 
           ### Installation
 
@@ -515,7 +517,7 @@ jobs:
 
           ## 简体中文
 
-          这是由 GitHub Actions 自动构建的 MeloX iOS + Apple Watch 发行版本。
+          这是由 GitHub Actions 自动构建的 MeloX iOS 发行版本。
 
           ### MeloX 官网
 
@@ -523,7 +525,7 @@ jobs:
 
           ### 下载说明
 
-          - \`MeloX-iOS-unsigned.ipa\`：包含 Apple Watch App 的 iOS 未签名安装包
+          - \`MeloX-iOS-unsigned.ipa\`：适用于 iPhone 和 iPad 的未签名安装包
 
           ### 安装说明
 
@@ -568,6 +570,7 @@ jobs:
       - build
       - release
     if: >-
+      vars.MELOX_TELEGRAM_ENABLED == 'true' &&
       startsWith(github.ref, 'refs/tags/v') &&
       needs.build.result == 'success' &&
       needs.release.result == 'success'
@@ -612,7 +615,7 @@ jobs:
           else
             echo "is_macos=false" >> "${GITHUB_OUTPUT}"
             echo "filename=MeloX-iOS-unsigned.ipa" >> "${GITHUB_OUTPUT}"
-            echo "project=MeloX iOS + Apple Watch" >> "${GITHUB_OUTPUT}"
+            echo "project=MeloX iOS" >> "${GITHUB_OUTPUT}"
             echo "install_note_zh=该 IPA 未签名，需要自行签名后安装。" >> "${GITHUB_OUTPUT}"
             echo "install_note_en=The IPA is unsigned and must be signed before installation." >> "${GITHUB_OUTPUT}"
             echo "distribution_note_zh=" >> "${GITHUB_OUTPUT}"
